@@ -79,7 +79,7 @@ all-redirect: all
 
 OBJS = $(PLUGIN).o common.o config.o device.o discover.o msearch.o param.o \
 	poller.o rtp.o rtcp.o rtsp.o sectionfilter.o server.o setup.o socket.o \
-	statistics.o tuner.o
+	statistics.o tuner.o rtcpparse.o
 
 ### The main target:
 

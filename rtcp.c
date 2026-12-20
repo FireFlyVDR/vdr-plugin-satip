@@ -9,6 +9,7 @@
 #include "common.h"
 #include "log.h"
 #include "rtcp.h"
+#include "rtcpparse.h"
 
 cSatipRtcp::cSatipRtcp(cSatipTunerIf &tunerP)
 : tunerM(tunerP),
@@ -39,44 +40,10 @@ int cSatipRtcp::GetApplicationOffset(unsigned char *bufferP, int *lengthP)
   debug16("%s (%d) [device %d]", __PRETTY_FUNCTION__, lengthP ? *lengthP : -1, tunerM.GetId());
   if (!lengthP)
      return -1;
-  int offset = 0;
-  int total = *lengthP;
-  while (total > 0) {
-        // Version
-        unsigned int v = (bufferP[offset] >> 6) & 0x03;
-         // Padding
-        //unsigned int p = (bufferP[offset] >> 5) & 0x01;
-        // Subtype
-        //unsigned int st = bufferP[offset] & 0x1F;
-        // Payload type
-        unsigned int pt = bufferP[offset + 1] & 0xFF;
-        // Length
-        unsigned int length = ((bufferP[offset + 2] & 0xFF) << 8) | (bufferP[offset + 3] & 0xFF);
-        // Convert it to bytes
-        length = (length + 1) * 4;
-        // V=2, APP = 204
-        if ((v == 2) && (pt == 204)) {
-           // SSCR/CSCR
-           //unsigned int ssrc = ((bufferP[offset + 4] & 0xFF) << 24) | ((bufferP[offset + 5] & 0xFF) << 16) |
-           //                     ((bufferP[offset + 6] & 0xFF) << 8) | (bufferP[offset + 7] & 0xFF);
-           // Name
-           if ((bufferP[offset +  8] == 'S') && (bufferP[offset +  9] == 'E') &&
-               (bufferP[offset + 10] == 'S') && (bufferP[offset + 11] == '1')) {
-              // Identifier
-              //unsigned int id = ((bufferP[offset + 12] & 0xFF) << 8) | (bufferP[offset + 13] & 0xFF);
-              // String length
-              int string_length = ((bufferP[offset + 14] & 0xFF) << 8) | (bufferP[offset + 15] & 0xFF);
-              if (string_length > 0) {
-                 *lengthP = string_length;
-                 return (offset + 16);
-                 }
-              }
-           }
-        offset += length;
-        total -= length;
-        }
-  *lengthP = 0;
-  return -1;
+  int stringLength = 0;
+  int offset = SatipRtcpAppString(bufferP, *lengthP, &stringLength);
+  *lengthP = (offset >= 0) ? stringLength : 0;
+  return offset;
 }
 
 void cSatipRtcp::Process(void)
