@@ -155,16 +155,19 @@ void cSatipTuner::Action(void)
                if (stateChanged) debug4("%s: tsLocked [device %d]", __PRETTY_FUNCTION__, deviceIdM);
                if (!UpdatePids()) {
                   error("Pid update failed - retuning [device %d]", deviceIdM);
+                  hasLockM = false;  // force a real PLAY, falls back to SETUP if the server dropped the session
                   RequestState(tsSet, smInternal);
                   break;
                   }
                if (!KeepAlive()) {
                   error("Keep-alive failed - retuning [device %d]", deviceIdM);
+                  hasLockM = false;  // force a real PLAY, falls back to SETUP if the server dropped the session
                   RequestState(tsSet, smInternal);
                   break;
                   }
                if (reConnectM.TimedOut()) {
                   error("Connection timeout - retuning [device %d]", deviceIdM);
+                  hasLockM = false;  // force a real PLAY, falls back to SETUP if the server dropped the session
                   RequestState(tsSet, smInternal);
                   break;
                   }
