@@ -51,7 +51,9 @@ cSatipTuner::cSatipTuner(cSatipDeviceIf &deviceP, unsigned int packetLenP)
   delPidsM(),
   pidsM(),
   pmtPids(),
-  needsReconnect(false)
+  needsReconnect(false),
+  connectFailuresM(0),
+  connectRetryM(0)
 {
   debug1("%s (, %d) [device %d]", __PRETTY_FUNCTION__, packetLenP, deviceIdM);
 
@@ -114,6 +116,9 @@ void cSatipTuner::Action(void)
           case tsRelease:
                if (stateChanged) debug4("%s: tsRelease [device %d]", __PRETTY_FUNCTION__, deviceIdM);
                Disconnect();
+               // reserved, but never connected
+               if (!currentServerM.IsValid())
+                  nextServerM.Detach();
                RequestState(tsIdle, smInternal);
                break;
           case tsSet:
@@ -122,13 +127,20 @@ void cSatipTuner::Action(void)
                   Disconnect(false);
                   needsReconnect = false;
                }
+               if (!connectRetryM.TimedOut())
+                  break;
                if (Connect()) {
+                  connectFailuresM = 0;
                   tuning.Set(eTuningTimeoutMs);
                   RequestState(tsTuned, smInternal);
                   UpdatePids(true);
                   }
-               else
+               else {
                   Disconnect(false);
+                  // retry after 1, 2, 4, 8, 15, 15 ... s
+                  connectRetryM.Set(min(1000 << min(connectFailuresM, 4), (int)eMaxConnectRetryMs));
+                  ++connectFailuresM;
+                  }
                break;
           case tsTuned:
                if (stateChanged) debug4("%s: tsTuned [device %d]", __PRETTY_FUNCTION__, deviceIdM);
@@ -231,8 +243,15 @@ bool cSatipTuner::Connect(void)
         if (rtspM.Play(*uri)) {
            keepAliveM.Set(timeoutM);
            lastParamM = streamParamM;
+           if (nextServerM.IsValid()) {
+              currentServerM = nextServerM;
+              nextServerM.Reset();
+              }
+           currentServerM.Attach();
            return true;
            }
+        // free the server's tuner now, not at the session timeout
+        rtspM.Teardown(*cString::sprintf("%sstream=%d", *baseURL, streamIdM));
         }
      else if (rtspM.SetInterface(nextServerM.IsValid() ? *nextServerM.GetSrcAddress() : NULL) && rtspM.Options(*baseURL)) {
         cString uri = cString::sprintf("%s?%s", *baseURL, *streamParamM);
@@ -495,6 +514,8 @@ bool cSatipTuner::SetSource(cSatipServer *serverP, const int sourceP, const int 
               needsReconnect = NeedsReconnect || frontendChanged;
               }
            }
+        connectFailuresM = 0;
+        connectRetryM.Set(0);
         RequestState(tsSet, smExternal);
         setupTimeoutM.Set(eSetupTimeoutMs);
         }

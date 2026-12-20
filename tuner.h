@@ -94,6 +94,7 @@ private:
     eMinKeepAliveIntervalMs   = 30000, // in milliseconds
     eKeepAlivePreBufferMs     = 2000,  // in milliseconds
     eSetupTimeoutMs           = 2000,  // in milliseconds
+    eMaxConnectRetryMs        = 15000, // in milliseconds
     ePmtPidLingerTime         = 2000   // in milliseconds
   };
   enum eTunerState { tsIdle, tsRelease, tsSet, tsTuned, tsLocked };
@@ -135,6 +136,8 @@ private:
   cSatipPid pidsM;
   cSatipPid pmtPids;
   bool needsReconnect;
+  int connectFailuresM;
+  cTimeMs connectRetryM;
 
   bool Connect(void);
   bool Disconnect(bool Detach = true);
