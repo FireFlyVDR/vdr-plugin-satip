@@ -76,7 +76,11 @@ Command line parameters:
           <filter> (optional)       Filter can be used to limit satellite frontends
                                     to a certain satellite position, e.g. S19.2E;
                                     multiple filters can be given separated by comma,
-                                    e.g. S19.2E,S13E
+                                    e.g. S19.2E,S13E;
+                                    S19.2E@1-2,S28.2E@3+4 binds positions to the
+                                    frontends they are wired to (ranges with -, lists
+                                    with +); a frontend in the channel's RID takes
+                                    precedence
 
           <description>             Friendly name of SAT>IP server; this is used
                                     for autodetection of quirks
@@ -99,6 +103,7 @@ Command line parameters:
             vdr -P 'satip -s 192.168.0.1|DVBS2-2,DVBT2-2|OctopusNet'
             vdr -P 'satip -s 192.168.0.1|DVBS2-4|OctopusNet;192.168.0.2|DVBT2-4|minisatip:0x18'
             vdr -P 'satip -s 192.168.0.1:554|DVBS2-2:S19.2E|OctopusNet;192.168.0.2:8554|DVBS2-4:S19.2E,S1W|minisatip'
+            vdr -P 'satip -s 192.168.0.1|DVBS2-4:S19.2E@1-2,S28.2E@3+4|OctopusNet'
 
   -c CA_IDS, --caids=CA_IDS
                            To use the CI slot(s) of the OctopusNet define the CA IDs

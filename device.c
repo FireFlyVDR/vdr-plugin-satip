@@ -276,6 +276,10 @@ bool cSatipDevice::ProvidesTransponder(const cChannel *channelP) const
   debug9("%s (%d) transponder=%d source=%c [device %u]", __PRETTY_FUNCTION__, channelP ? channelP->Number() : -1, channelP ? channelP->Transponder() : -1, channelP ? cSource::ToChar(channelP->Source()) : '?', deviceIndexM);
   if (!ProvidesSource(channelP->Source()))
      return false;
+  // No bound frontend free for this source: let VDR pick another device
+  cDvbTransponderParameters dtp(channelP->Parameters());
+  if (!cSatipDiscover::GetInstance()->CanAssignServer(deviceIndexM, channelP->Source(), dtp.System()))
+     return false;
   return DeviceHooksProvidesTransponder(channelP);
 }
 
@@ -411,11 +415,15 @@ bool cSatipDevice::SetChannelDevice(const cChannel *channelP, bool liveViewP)
         return false;
         }
 
-     cSatipServer *server = cSatipDiscover::GetInstance()->AssignServer(deviceIndexM, channelP->Source(), channelP->Transponder(), dtp.System());
+     int frontend = 0;
+     cSatipServer *server = cSatipDiscover::GetInstance()->AssignServer(deviceIndexM, channelP->Source(), channelP->Transponder(), dtp.System(), &frontend);
      if (!server) {
         debug9("%s No suitable server found [device %u]", __PRETTY_FUNCTION__, deviceIndexM);
         return false;
         }
+     // A frontend given in the channel's RID takes precedence
+     if ((frontend > 0) && ((channelP->Rid() % 100) == 0))
+        params = cString::sprintf("fe=%d&%s", frontend, *params);
      bool useCI = SatipConfig.GetCIExtension() && ciSlot > 0 && channelP->Ca() >= CA_ENCRYPTED_MIN;
      int pmtPid = channelP->Ca() ? ::GetPmtPid(channelP->Source(), channelP->Transponder(), channelP->Sid()) : 0;
      bool reconnect = false;
@@ -434,7 +442,7 @@ bool cSatipDevice::SetChannelDevice(const cChannel *channelP, bool liveViewP)
         debug11("%s '%s:%d' '%s' pmtPids=%s [device %u]", __PRETTY_FUNCTION__, *channelP->GetChannelID().ToString(), pmtPid, channelP->Name(), *pTunerM->GetPmtPidList(), deviceIndexM);
      }
 
-     if (pTunerM && pTunerM->SetSource(server, channelP->Transponder(), *params, deviceIndexM, reconnect)) {
+     if (pTunerM && pTunerM->SetSource(server, channelP->Source(), channelP->Transponder(), *params, deviceIndexM, reconnect)) {
         channelM = *channelP;
         channelIsEncr = channelP->Ca() >= CA_ENCRYPTED_MIN && pmtPid > 0;
         deviceNameM = cString::sprintf("%s %d %s", *DeviceType(), deviceIndexM, *cSatipDiscover::GetInstance()->GetServerString(server));
@@ -444,7 +452,7 @@ bool cSatipDevice::SetChannelDevice(const cChannel *channelP, bool liveViewP)
         }
      }
   else if (pTunerM) {
-     pTunerM->SetSource(NULL, 0, NULL, deviceIndexM);
+     pTunerM->SetSource(NULL, 0, 0, NULL, deviceIndexM);
      deviceNameM = cString::sprintf("%s %d", *DeviceType(), deviceIndexM);
      return true;
      }

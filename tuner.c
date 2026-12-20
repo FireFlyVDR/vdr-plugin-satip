@@ -455,12 +455,25 @@ int cSatipTuner::GetId(void)
   return deviceIdM;
 }
 
-bool cSatipTuner::SetSource(cSatipServer *serverP, const int transponderP, const char *parameterP, const int indexP, const bool NeedsReconnect)
+// fe=<n> of a SAT>IP parameter string, 0 if none
+static int FrontendParam(const char *paramP)
 {
-  debug1("%s (server=%s TP=%d parameter=%s index=%d reconnect=%d) [device %d]", __PRETTY_FUNCTION__, serverP->Description(),transponderP, parameterP, indexP, int(NeedsReconnect), deviceIdM);
+  for (const char *p = paramP; p && *p; ) {
+      if (!strncmp(p, "fe=", 3))
+         return atoi(p + 3);
+      p = strchr(p, '&');
+      if (p)
+         ++p;
+      }
+  return 0;
+}
+
+bool cSatipTuner::SetSource(cSatipServer *serverP, const int sourceP, const int transponderP, const char *parameterP, const int indexP, const bool NeedsReconnect)
+{
+  debug1("%s (server=%s source=%s TP=%d parameter=%s index=%d reconnect=%d) [device %d]", __PRETTY_FUNCTION__, serverP ? serverP->Description() : "none", *cSource::ToString(sourceP), transponderP, parameterP, indexP, int(NeedsReconnect), deviceIdM);
   cMutexLock MutexLock(&mutexTunerM);
   if (serverP) {
-     nextServerM.Set(serverP, transponderP);
+     nextServerM.Set(serverP, sourceP, transponderP, FrontendParam(parameterP));
      if (!isempty(*nextServerM.GetAddress()) && !isempty(parameterP)) {
         // Update stream address and parameter
         cString streamAddr = rtspM.RtspUnescapeString(*nextServerM.GetAddress());
@@ -476,8 +489,11 @@ bool cSatipTuner::SetSource(cSatipServer *serverP, const int transponderP, const
               needsReconnect = false;  // server change implies reconnect
               RequestState(tsRelease, smInternal);
               }
-           else
-              needsReconnect = NeedsReconnect;
+           else {
+              // octoserve loses the tuner on a PLAY with another fe=, so use a new SETUP
+              bool frontendChanged = (streamIdM >= 0) && (FrontendParam(*lastParamM) != FrontendParam(*streamParamM));
+              needsReconnect = NeedsReconnect || frontendChanged;
+              }
            }
         RequestState(tsSet, smExternal);
         setupTimeoutM.Set(eSetupTimeoutMs);

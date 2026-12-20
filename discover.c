@@ -314,11 +314,18 @@ int cSatipDiscover::GetServerCount(void)
   return serversM.Count();
 }
 
-cSatipServer *cSatipDiscover::AssignServer(int deviceIdP, int sourceP, int transponderP, int systemP)
+cSatipServer *cSatipDiscover::AssignServer(int deviceIdP, int sourceP, int transponderP, int systemP, int *frontendP)
 {
   debug16("%s (%d, %d, %d, %d)", __PRETTY_FUNCTION__, deviceIdP, sourceP, transponderP, systemP);
   cMutexLock MutexLock(&mutexDiscoverM);
-  return serversM.Assign(deviceIdP, sourceP, transponderP, systemP);
+  return serversM.Assign(deviceIdP, sourceP, transponderP, systemP, frontendP);
+}
+
+bool cSatipDiscover::CanAssignServer(int deviceIdP, int sourceP, int systemP)
+{
+  debug16("%s (%d, %d, %d)", __PRETTY_FUNCTION__, deviceIdP, sourceP, systemP);
+  cMutexLock MutexLock(&mutexDiscoverM);
+  return serversM.CanAssign(deviceIdP, sourceP, systemP);
 }
 
 cSatipServer *cSatipDiscover::GetServer(int sourceP)
@@ -363,11 +370,11 @@ void cSatipDiscover::ActivateServer(cSatipServer *serverP, bool onOffP)
   serversM.Activate(serverP, onOffP);
 }
 
-void cSatipDiscover::AttachServer(cSatipServer *serverP, int deviceIdP, int transponderP)
+void cSatipDiscover::AttachServer(cSatipServer *serverP, int deviceIdP, int sourceP, int frontendP)
 {
-  debug16("%s (, %d, %d)", __PRETTY_FUNCTION__, deviceIdP, transponderP);
+  debug16("%s (, %d, %d, %d)", __PRETTY_FUNCTION__, deviceIdP, sourceP, frontendP);
   cMutexLock MutexLock(&mutexDiscoverM);
-  serversM.Attach(serverP, deviceIdP);
+  serversM.Attach(serverP, deviceIdP, sourceP, frontendP);
 }
 
 void cSatipDiscover::DetachServer(cSatipServer *serverP, int deviceIdP, int transponderP)

@@ -17,11 +17,13 @@
 cSatipFrontends::cSatipFrontends(void)
 {
    numDevices = 0;
+   pinned = false;
+   memset(sourcesBound, 0, sizeof(sourcesBound));
 }
 
 bool cSatipFrontends::Init(const char *Type, int NumDevices)
 {
-   numDevices = NumDevices;
+   numDevices = constrain(NumDevices, 0, SATIP_MAX_DEVICES);
    type = Type;
    for(int i = 0; i < numDevices; i++) {
       devicesAssigned[i] = -1;
@@ -30,19 +32,67 @@ bool cSatipFrontends::Init(const char *Type, int NumDevices)
    return true;
 }
 
-bool cSatipFrontends::Assign(int deviceIdP)
+bool cSatipFrontends::Bind(int frontendP, int sourceP)
 {
+   // frontendP counts from 1, like "fe="
+   if (frontendP < 1 || frontendP > numDevices)
+      return false;
+   int *sources = sourcesBound[frontendP - 1];
+   for (int j = 0; j < eMaxSourcesPerFrontend; j++) {
+      if (!sources[j])
+         sources[j] = sourceP;
+      if (sources[j] == sourceP) {
+         // request all frontends by number, or the server may hand out a bound one
+         pinned = true;
+         return true;
+      }
+   }
+   return false;
+}
+
+bool cSatipFrontends::ProvidesSource(int indexP, int sourceP)
+{
+   if (!sourceP || !sourcesBound[indexP][0])
+      return true;
+   for (int j = 0; j < eMaxSourcesPerFrontend && sourcesBound[indexP][j]; j++) {
+      if (sourcesBound[indexP][j] == sourceP)
+         return true;
+   }
+   return false;
+}
+
+void cSatipFrontends::Free(int indexP)
+{
+   devicesAssigned[indexP] = -1;
+   devicesAttached[indexP] = false;
+}
+
+bool cSatipFrontends::Assign(int deviceIdP, int sourceP, int *frontendP)
+{
+   int held = -1;
    int nextFree = -1;
    for(int i = 0; i < numDevices; i++) {
       if (devicesAssigned[i] == deviceIdP) {
-         debug9("%s %s-%u found assigned, deviceID list: %s [device %u]", __PRETTY_FUNCTION__, *type, numDevices, *DeviceIDList(), deviceIdP);
-         return true;
+         if (ProvidesSource(i, sourceP)) {
+            if (frontendP)
+               *frontendP = pinned ? i + 1 : 0;
+            debug9("%s %s-%u found assigned, deviceID list: %s [device %u]", __PRETTY_FUNCTION__, *type, numDevices, *DeviceIDList(), deviceIdP);
+            return true;
+         }
+         held = i; // held, but wired to another source
       }
-      else if (nextFree == -1 && devicesAssigned[i] == -1)
-         nextFree = i;
+      else if (devicesAssigned[i] == -1 && ProvidesSource(i, sourceP)) {
+         // prefer bound frontends, keep unbound ones for other sources
+         if (nextFree == -1 || (!sourcesBound[nextFree][0] && sourcesBound[i][0]))
+            nextFree = i;
+      }
    }
    if (nextFree > -1) {
+      if (held > -1)
+         Free(held);
       devicesAssigned[nextFree] = deviceIdP;
+      if (frontendP)
+         *frontendP = pinned ? nextFree + 1 : 0;
       debug9("%s %s-%u assigned, deviceID list: %s [device %u]", __PRETTY_FUNCTION__, *type, numDevices, *DeviceIDList(), deviceIdP);
       return true;
    }
@@ -50,8 +100,41 @@ bool cSatipFrontends::Assign(int deviceIdP)
    return false;
 }
 
-bool cSatipFrontends::Attach(int deviceIdP)
+bool cSatipFrontends::CanAssign(int deviceIdP, int sourceP)
+{
+   if (!pinned)
+      return numDevices > 0;
+   for(int i = 0; i < numDevices; i++) {
+      if (ProvidesSource(i, sourceP) && (devicesAssigned[i] == -1 || devicesAssigned[i] == deviceIdP))
+         return true;
+   }
+   return false;
+}
+
+bool cSatipFrontends::IsAssigned(int deviceIdP)
+{
+   for(int i = 0; i < numDevices; i++) {
+      if (devicesAssigned[i] == deviceIdP)
+         return true;
+   }
+   return false;
+}
+
+bool cSatipFrontends::Attach(int deviceIdP, int frontendP)
 { //
+   if (pinned && frontendP > 0 && frontendP <= numDevices) {
+      int i = frontendP - 1;
+      if (devicesAssigned[i] != -1 && devicesAssigned[i] != deviceIdP)
+         error("%s %s-%u frontend %d taken over from device %d, deviceID list: %s [device %u]", __PRETTY_FUNCTION__, *type, numDevices, frontendP, devicesAssigned[i], *DeviceIDList(), deviceIdP);
+      for(int j = 0; j < numDevices; j++) {
+         if (j != i && devicesAssigned[j] == deviceIdP)
+            Free(j);
+      }
+      devicesAssigned[i] = deviceIdP;
+      devicesAttached[i] = true;
+      debug9("%s %s-%u attached frontend %d, deviceID list: %s [device %u]", __PRETTY_FUNCTION__, *type, numDevices, frontendP, *DeviceIDList(), deviceIdP);
+      return true;
+   }
    for(int i = 0; i < numDevices; i++) {
       if (devicesAssigned[i] == deviceIdP) {
          devicesAttached[i] = true;
@@ -76,8 +159,7 @@ bool cSatipFrontends::Detach(int deviceIdP)
 { //
    for(int i = 0; i < numDevices; i++) {
       if (devicesAssigned[i] == deviceIdP) {
-         devicesAttached[i] = false;
-         devicesAssigned[i] = -1;
+         Free(i);
          debug9("%s %s-%u detached, deviceID list: %s [device %u]", __PRETTY_FUNCTION__, *type, numDevices, *DeviceIDList(), deviceIdP);
          return true;
       }
@@ -118,7 +200,13 @@ cSatipServer::cSatipServer(const char *srcAddressP, const char *addressP, const 
      char *s, *p = strdup(*filtersM);
      char *r = strtok_r(p, ",", &s);
      unsigned int i = 0;
+     bool bound = false;
      while (r) {
+           char *fe = strchr(r, '@');  // "S19.2E@1-2"
+           if (fe) {
+              *fe = 0;
+              bound = true;
+              }
            int t = cSource::FromString(skipspace(r));
            if (t && i < ELEMENTS(sourceFiltersM))
               sourceFiltersM[i++] = t;
@@ -128,6 +216,8 @@ cSatipServer::cSatipServer(const char *srcAddressP, const char *addressP, const 
         filtersM = "";
         for (unsigned int j = 0; j < i; ++j)
             filtersM = cString::sprintf("%s%s%s", *filtersM, isempty(*filtersM) ? "" : ",", *cSource::ToString(sourceFiltersM[j]));
+        if (bound)
+           filtersM = filtersP;
         debug3("%s filters=%s", __PRETTY_FUNCTION__, *filtersM);
         }
      FREE_POINTER(p);
@@ -236,6 +326,42 @@ cSatipServer::cSatipServer(const char *srcAddressP, const char *addressP, const 
         r = strtok_r(NULL, ",", &s);
         }
   FREE_POINTER(p);
+  if (strchr(*filtersM, '@'))
+     BindFrontends(*filtersM);
+}
+
+void cSatipServer::BindFrontends(const char *filtersP)
+{
+  // e.g. "S19.2E@1-2,S28.2E@3+4"
+  char *s, *p = strdup(filtersP);
+  char *r = strtok_r(p, ",", &s);
+  while (r) {
+        char *fe = strchr(r, '@');
+        if (fe) {
+           *fe++ = 0;
+           int source = cSource::FromString(skipspace(r));
+           if (!cSource::IsType(source, 'S'))
+              error("Frontend binding '%s@%s' ignored: only satellite sources can be bound", r, fe);
+           else {
+              char *s2, *r2 = strtok_r(fe, "+", &s2);
+              while (r2) {
+                    int first = atoi(r2), last = first;
+                    char *dash = strchr(r2, '-');
+                    if (dash)
+                       last = atoi(dash + 1);
+                    for (int n = first; (n > 0) && (n <= last); ++n) {
+                        if (frontends[eSatipFrontendDVBS2].Bind(n, source))
+                           debug3("%s DVB-S2 frontend #%d bound to %s", __PRETTY_FUNCTION__, n, *cSource::ToString(source));
+                        else
+                           error("Frontend binding: no DVB-S2 frontend #%d for %s", n, *cSource::ToString(source));
+                        }
+                    r2 = strtok_r(NULL, "+", &s2);
+                    }
+              }
+           }
+        r = strtok_r(NULL, ",", &s);
+        }
+  FREE_POINTER(p);
 }
 
 cSatipServer::~cSatipServer()
@@ -267,28 +393,56 @@ bool cSatipServer::IsValidSource(int sourceP)
   return true;
 }
 
-bool cSatipServer::Assign(int deviceIdP, int sourceP, int systemP)
+bool cSatipServer::Assign(int deviceIdP, int sourceP, int systemP, int *frontendP)
 {
-  bool result = false;
+  int assigned = -1;
+  if (frontendP)
+     *frontendP = 0;
   if (IsValidSource(sourceP)) {
-     if (cSource::IsType(sourceP, 'S'))
-        result = frontends[eSatipFrontendDVBS2].Assign(deviceIdP);
+     if (cSource::IsType(sourceP, 'S')) {
+        if (frontends[eSatipFrontendDVBS2].Assign(deviceIdP, sourceP, frontendP))
+           assigned = eSatipFrontendDVBS2;
+        }
      else if (cSource::IsType(sourceP, 'T')) {
-        if (systemP)
-           result = frontends[eSatipFrontendDVBT2].Assign(deviceIdP);
-        else
-           result = frontends[eSatipFrontendDVBT].Assign(deviceIdP) || frontends[eSatipFrontendDVBT2].Assign(deviceIdP);
+        if (!systemP && frontends[eSatipFrontendDVBT].Assign(deviceIdP))
+           assigned = eSatipFrontendDVBT;
+        else if (frontends[eSatipFrontendDVBT2].Assign(deviceIdP))
+           assigned = eSatipFrontendDVBT2;
         }
      else if (cSource::IsType(sourceP, 'C')) {
-        if (systemP)
-           result = frontends[eSatipFrontendDVBC2].Assign(deviceIdP);
-        else
-           result = frontends[eSatipFrontendDVBC].Assign(deviceIdP) || frontends[eSatipFrontendDVBC2].Assign(deviceIdP);
+        if (!systemP && frontends[eSatipFrontendDVBC].Assign(deviceIdP))
+           assigned = eSatipFrontendDVBC;
+        else if (frontends[eSatipFrontendDVBC2].Assign(deviceIdP))
+           assigned = eSatipFrontendDVBC2;
         }
-     else if (cSource::IsType(sourceP, 'A'))
-        result = frontends[eSatipFrontendATSC].Assign(deviceIdP);
+     else if (cSource::IsType(sourceP, 'A')) {
+        if (frontends[eSatipFrontendATSC].Assign(deviceIdP))
+           assigned = eSatipFrontendATSC;
+        }
      }
-  return result;
+  if (assigned < 0)
+     return false;
+  // a device uses one frontend at a time
+  for (int i = 0; i < eSatipFrontendCount; ++i) {
+      if (i != assigned && frontends[i].IsAssigned(deviceIdP))
+         frontends[i].Detach(deviceIdP);
+      }
+  return true;
+}
+
+bool cSatipServer::CanAssign(int deviceIdP, int sourceP, int systemP)
+{
+  if (IsValidSource(sourceP)) {
+     if (cSource::IsType(sourceP, 'S'))
+        return frontends[eSatipFrontendDVBS2].CanAssign(deviceIdP, sourceP);
+     else if (cSource::IsType(sourceP, 'T'))
+        return (!systemP && frontends[eSatipFrontendDVBT].CanAssign(deviceIdP, sourceP)) || frontends[eSatipFrontendDVBT2].CanAssign(deviceIdP, sourceP);
+     else if (cSource::IsType(sourceP, 'C'))
+        return (!systemP && frontends[eSatipFrontendDVBC].CanAssign(deviceIdP, sourceP)) || frontends[eSatipFrontendDVBC2].CanAssign(deviceIdP, sourceP);
+     else if (cSource::IsType(sourceP, 'A'))
+        return frontends[eSatipFrontendATSC].CanAssign(deviceIdP, sourceP);
+     }
+  return false;
 }
 
 bool cSatipServer::Matches(int sourceP)
@@ -306,19 +460,44 @@ bool cSatipServer::Matches(int sourceP)
   return false;
 }
 
-void cSatipServer::Attach(int deviceIdP)
+void cSatipServer::Attach(int deviceIdP, int sourceP, int frontendP)
 {
-  for (int i = 0; i < eSatipFrontendCount; ++i) {
-      if (frontends[i].Attach(deviceIdP))
+  // delivery systems of the source, the assigned one first
+  int candidates[2] = { -1, -1 };
+  if (cSource::IsType(sourceP, 'S'))
+     candidates[0] = eSatipFrontendDVBS2;
+  else if (cSource::IsType(sourceP, 'T')) {
+     candidates[0] = eSatipFrontendDVBT;
+     candidates[1] = eSatipFrontendDVBT2;
+     }
+  else if (cSource::IsType(sourceP, 'C')) {
+     candidates[0] = eSatipFrontendDVBC;
+     candidates[1] = eSatipFrontendDVBC2;
+     }
+  else if (cSource::IsType(sourceP, 'A'))
+     candidates[0] = eSatipFrontendATSC;
+  if (candidates[1] >= 0 && !frontends[candidates[0]].IsAssigned(deviceIdP) && (frontends[candidates[1]].IsAssigned(deviceIdP) || !frontends[candidates[0]].Count())) {
+     int c = candidates[0];
+     candidates[0] = candidates[1];
+     candidates[1] = c;
+     }
+  for (int k = 0; k < 2; ++k) {
+      int i = candidates[k];
+      if (i >= 0 && frontends[i].Count() && frontends[i].Attach(deviceIdP, frontendP)) {
+         for (int j = 0; j < eSatipFrontendCount; ++j) {
+             if (j != i && frontends[j].IsAssigned(deviceIdP))
+                frontends[j].Detach(deviceIdP);
+             }
          return;
+         }
       }
 }
 
 void cSatipServer::Detach(int deviceIdP)
 {
   for (int i = 0; i < eSatipFrontendCount; ++i) {
-      if (frontends[i].Detach(deviceIdP))
-         return;
+      if (frontends[i].IsAssigned(deviceIdP))
+         frontends[i].Detach(deviceIdP);
       }
 }
 
@@ -372,13 +551,22 @@ cSatipServer *cSatipServers::Find(int sourceP)
   return NULL;
 }
 
-cSatipServer *cSatipServers::Assign(int deviceIdP, int sourceP, int transponderP, int systemP)
+cSatipServer *cSatipServers::Assign(int deviceIdP, int sourceP, int transponderP, int systemP, int *frontendP)
 {
   for (cSatipServer *s = First(); s; s = Next(s)) {
-      if (s->IsActive() && s->Assign(deviceIdP, sourceP, systemP))
+      if (s->IsActive() && s->Assign(deviceIdP, sourceP, systemP, frontendP))
          return s;
       }
   return NULL;
+}
+
+bool cSatipServers::CanAssign(int deviceIdP, int sourceP, int systemP)
+{
+  for (cSatipServer *s = First(); s; s = Next(s)) {
+      if (s->IsActive() && s->CanAssign(deviceIdP, sourceP, systemP))
+         return true;
+      }
+  return false;
 }
 
 cSatipServer *cSatipServers::Update(cSatipServer *serverP)
@@ -402,11 +590,11 @@ void cSatipServers::Activate(cSatipServer *serverP, bool onOffP)
       }
 }
 
-void cSatipServers::Attach(cSatipServer *serverP, int deviceIdP)
+void cSatipServers::Attach(cSatipServer *serverP, int deviceIdP, int sourceP, int frontendP)
 {
   for (cSatipServer *s = First(); s; s = Next(s)) {
       if (s == serverP) {
-         s->Attach(deviceIdP);
+         s->Attach(deviceIdP, sourceP, frontendP);
          break;
          }
       }

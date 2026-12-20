@@ -8,6 +8,7 @@
 #ifndef __SATIP_TUNER_H
 #define __SATIP_TUNER_H
 
+#include <vdr/sources.h>
 #include <vdr/thread.h>
 #include <vdr/tools.h>
 
@@ -55,24 +56,26 @@ class cSatipTunerServer
 private:
   cSatipServer *serverM;
   int deviceIdM;
+  int sourceM;
   int transponderM;
+  int frontendM;  // requested with "fe=", 0: any
 
 public:
-  cSatipTunerServer(cSatipServer *serverP, const int deviceIdP, const int transponderP) : serverM(serverP), deviceIdM(deviceIdP), transponderM(transponderP) {}
+  cSatipTunerServer(cSatipServer *serverP, const int deviceIdP, const int transponderP) : serverM(serverP), deviceIdM(deviceIdP), sourceM(0), transponderM(transponderP), frontendM(0) {}
   ~cSatipTunerServer() {}
-  cSatipTunerServer(const cSatipTunerServer &objP) { serverM = NULL; deviceIdM = -1; transponderM = 0; }
-  cSatipTunerServer& operator= (const cSatipTunerServer &objP) { serverM = objP.serverM; deviceIdM = objP.deviceIdM; transponderM = objP.transponderM; return *this; }
+  cSatipTunerServer(const cSatipTunerServer &objP) { serverM = NULL; deviceIdM = -1; sourceM = 0; transponderM = 0; frontendM = 0; }
+  cSatipTunerServer& operator= (const cSatipTunerServer &objP) { serverM = objP.serverM; deviceIdM = objP.deviceIdM; sourceM = objP.sourceM; transponderM = objP.transponderM; frontendM = objP.frontendM; return *this; }
   bool IsValid(void) { return !!serverM; }
   bool IsQuirk(int quirkP) { return (serverM && cSatipDiscover::GetInstance()->IsServerQuirk(serverM, quirkP)); }
   bool HasCI(void) { return (serverM && cSatipDiscover::GetInstance()->HasServerCI(serverM)); }
-  void Attach(void) { if (serverM) cSatipDiscover::GetInstance()->AttachServer(serverM, deviceIdM, transponderM); }
+  void Attach(void) { if (serverM) cSatipDiscover::GetInstance()->AttachServer(serverM, deviceIdM, sourceM, frontendM); }
   void Detach(void) { if (serverM) cSatipDiscover::GetInstance()->DetachServer(serverM, deviceIdM, transponderM); }
-  void Set(cSatipServer *serverP, const int transponderP) { serverM = serverP; transponderM = transponderP; }
-  void Reset(void) { serverM = NULL; transponderM = 0; }
+  void Set(cSatipServer *serverP, const int sourceP, const int transponderP, const int frontendP) { serverM = serverP; sourceM = sourceP; transponderM = transponderP; frontendM = frontendP; }
+  void Reset(void) { serverM = NULL; sourceM = 0; transponderM = 0; frontendM = 0; }
   cString GetAddress(void) { return serverM ? cSatipDiscover::GetInstance()->GetServerAddress(serverM) : ""; }
   cString GetSrcAddress(void) { return serverM ? cSatipDiscover::GetInstance()->GetSourceAddress(serverM) : ""; }
   int GetPort(void) { return serverM ? cSatipDiscover::GetInstance()->GetServerPort(serverM) : SATIP_DEFAULT_RTSP_PORT; }
-  cString GetInfo(void) { return cString::sprintf("server=%s deviceid=%d transponder=%d", serverM ? "assigned" : "null", deviceIdM, transponderM); }
+  cString GetInfo(void) { return cString::sprintf("server=%s deviceid=%d source=%s transponder=%d frontend=%d", serverM ? "assigned" : "null", deviceIdM, *cSource::ToString(sourceM), transponderM, frontendM); }
 };
 
 class cSatipTuner : public cThread, public cSatipTunerStatistics, public cSatipTunerIf
@@ -153,7 +156,7 @@ public:
   cSatipTuner(cSatipDeviceIf &deviceP, unsigned int packetLenP);
   virtual ~cSatipTuner();
   bool IsTuned(void) const { return (currentStateM >= tsTuned); }
-  bool SetSource(cSatipServer *serverP, const int transponderP, const char *parameterP, const int indexP, const bool NeedsReconnect = false);
+  bool SetSource(cSatipServer *serverP, const int sourceP, const int transponderP, const char *parameterP, const int indexP, const bool NeedsReconnect = false);
   bool SetPid(int pidP, int typeP, bool Add);
   void AddPmtPid(int pmtPid) { pidsM.AddPid(pmtPid); pmtPids.AddPid(pmtPid, false); }
   void ClearPmtPids(void) { pmtPids.Clear(); }
