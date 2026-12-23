@@ -13,6 +13,7 @@
 #include "discover.h"
 #include "log.h"
 #include "poller.h"
+#include "rtcpparse.h"
 #include "tuner.h"
 
 cSatipTuner::cSatipTuner(cSatipDeviceIf &deviceP, unsigned int packetLenP)
@@ -343,16 +344,12 @@ void cSatipTuner::ProcessApplicationData(u_char *bufferP, int lengthP)
   // ver=1.1;tuner=<feID>,<level>,<lock>,<quality>,<freq>,<bw>,<msys>,<tmode>,<mtype>,<gi>,<fec>,<plp>,<t2id>,<sm>;pids=<pid0>,...,<pidn>
   // DVB-C2:
   // ver=1.2;tuner=<feID>,<level>,<lock>,<quality>,<freq>,<bw>,<msys>,<mtype>,<sr>,<c2tft>,<ds>,<plp>,<specinv>;pids=<pid0>,...,<pidn>
+  sSatipTunerStatus status;
   if (lengthP > 0) {
-     char s[lengthP];
-     memcpy(s, (char *)bufferP, lengthP);
-     debug10("%s (%s) [device %d]", __PRETTY_FUNCTION__, s, deviceIdM);
-     char *c = strstr(s, ";tuner=");
-     if (c)  {
-        int value;
-
+     debug10("%s (%.*s) [device %d]", __PRETTY_FUNCTION__, lengthP, (const char *)bufferP, deviceIdM);
+     if (SatipParseTunerStatus((const char *)bufferP, lengthP, &status)) {
         // feID:
-        frontendIdM = atoi(c + 7);
+        frontendIdM = status.frontend;
 
         // level:
         // Numerical value between 0 and 255
@@ -360,18 +357,15 @@ void cSatipTuner::ProcessApplicationData(u_char *bufferP, int lengthP)
         // -25dBm corresponds to 224
         // -65dBm corresponds to 32
         // No signal corresponds to 0
-        c = strstr(c, ",");
-        value = min(atoi(++c), 255);
-        signalStrengthDBmM = (value > 0) ? 40.0 * (value - 32) / 192.0 - 65.0 : 0.0;
+        signalStrengthDBmM = (status.level > 0) ? 40.0 * (status.level - 32) / 192.0 - 65.0 : 0.0;
         // Scale value to 0-100
-        signalStrengthM = (value >= 0) ? 0.5 + value * 100.0 / 255.0 : -1;
+        signalStrengthM = 0.5 + status.level * 100.0 / 255.0;
 
         // lock:
         // lock Set to one of the following values:
         // "0" the frontend is not locked
         // "1" the frontend is locked
-        c = strstr(c, ",");
-        hasLockM = !!atoi(++c);
+        hasLockM = status.lock;
 
         // quality:
         // Numerical value between 0 and 15
@@ -379,10 +373,8 @@ void cSatipTuner::ProcessApplicationData(u_char *bufferP, int lengthP)
         // The value 15 shall correspond to
         // -a BER lower than 2x10-4 after Viterbi for DVB-S
         // -a PER lower than 10-7 for DVB-S2
-        c = strstr(c, ",");
-        value = min(atoi(++c), 15);
         // Scale value to 0-100
-        signalQualityM = (hasLockM && (value >= 0)) ? 0.5 + (value * 100.0 / 15.0) : 0;
+        signalQualityM = hasLockM ? 0.5 + (status.quality * 100.0 / 15.0) : 0;
         }
      }
   reConnectM.Set(eConnectTimeoutMs);
